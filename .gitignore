@@ -9,3 +9,5 @@ deploy.zip
 test-results/
 .tools/
 .deps/
+tmp/
+output/*.zip

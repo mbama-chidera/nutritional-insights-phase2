@@ -29,5 +29,6 @@ Both: explain integration, demonstrate live links and describe actual challenges
 - Successful dashboard deployment: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42146812112
 - Successful checks: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42146812107
 - Cloud verification: `cloud-verification.json`; real Blob download, charts, filters, pagination, empty results and CORS passed
-- Final report: generate after cloud evidence review
+- Final report: `output/pdf/Cloud_Dashboard_Phase2_Report.pdf` (13 pages, all nine reviewed screenshots)
+- Submission archive: `output/Phase2_Submission.zip` (report, source, dataset, documentation and evidence; video submitted separately)
 - Team video: to be recorded by both team members

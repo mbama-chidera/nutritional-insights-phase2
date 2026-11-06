@@ -56,6 +56,12 @@ Do not commit connection strings, tokens, local settings or deployment credentia
 
 ## Submission
 
-See `docs/submission-checklist.md`. Live links and cloud screenshots are added after successful deployment and verification. A completed local preview is not evidence of Azure deployment.
+See `docs/submission-checklist.md`. The final report is `output/pdf/Cloud_Dashboard_Phase2_Report.pdf`, with nine reviewed screenshots and clickable deployment links.
+
+- Dashboard: https://zealous-bush-0aaed4f10.8.azurestaticapps.net
+- Function: https://diet-insights-phase2-8567601d.azurewebsites.net/api/insights
+- Deployment workflow: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42146812112
+
+The actual cloud endpoint and deployed browser flows passed verification. A completed local preview is not evidence of Azure deployment. Submit the team video separately; no recording is included in the archive. The repository is private, so ensure the instructor has access.
 
 Keep deployments available until the team video has been recorded and links verified. Delete only this project's resource group after an explicit request; do not delete unrelated coursework resources.
