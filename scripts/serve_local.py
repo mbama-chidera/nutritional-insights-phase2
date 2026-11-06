@@ -18,6 +18,14 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/config.js":
+            body = b'window.APP_CONFIG = { apiBaseUrl: "" };\n'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if parsed.path != "/api/insights":
             return super().do_GET()
         started = time.perf_counter()

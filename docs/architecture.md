@@ -20,7 +20,11 @@ The Function returns execution time, UTC generation time, source blob name and d
 - Additional tests cover filtering, empty results, missing columns, invalid nutrients, HTTP parameters, Blob download responses and sanitized storage errors.
 - Browser tests cover all four charts, diet selection, pagination, empty-result handling, refresh, failed-request recovery and mobile horizontal overflow.
 - Successful initial GitHub check run: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42145142858
-- Cloud endpoint verification and screenshots are recorded after successful deployment.
+- Cloud endpoint verification passed for all diets, the keto filter, pagination, empty results, the exact dataset byte count and CORS. See `cloud-verification.json` for the actual cloud response metadata.
+- The deployed dashboard also passed browser checks for all four charts, filters, pagination, refresh, empty results, error recovery and mobile overflow. No mock data was substituted for cloud responses.
+- Successful dashboard deployment: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42146812112
+- Live dashboard: https://zealous-bush-0aaed4f10.8.azurestaticapps.net
+- Function endpoint: https://diet-insights-phase2-8567601d.azurewebsites.net/api/insights
 
 ## Configuration and security
 
@@ -33,7 +37,7 @@ Local settings, credentials and tool/dependency directories are excluded from Gi
 - Phase 1 supplied a manually invoked local script. Phase 2 adds a Python v2 HTTP Azure Function wrapper and separates cloud access from reusable calculation logic.
 - The provided UI contained chart placeholders and inactive controls. Phase 2 adds real chart rendering, backend requests, filters, refresh, pagination, loading states and error handling.
 - Azure student subscription policy restricts deployment regions. The selected Function/Storage location is Canada Central, an allowed region; static hosting is created in allowed Central US.
-- The subscription initially lacked Microsoft.Web and Microsoft.App provider registration. Deployment must wait until Azure registers those services.
+- The subscription initially lacked Microsoft.Web and Microsoft.App provider registration. Registering these providers allowed provisioning to proceed.
 - Local preview is clearly labeled local and is not treated as evidence of cloud deployment.
 
 ## Cost and presentation

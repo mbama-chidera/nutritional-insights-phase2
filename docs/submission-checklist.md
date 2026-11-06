@@ -24,7 +24,10 @@ Both: explain integration, demonstrate live links and describe actual challenges
 ## Deliverable links
 
 - Repository: https://github.com/mbama-chidera/nutritional-insights-phase2
-- Azure Function: pending deployment
-- Azure dashboard: pending deployment
+- Azure Function: https://diet-insights-phase2-8567601d.azurewebsites.net/api/insights
+- Azure dashboard: https://zealous-bush-0aaed4f10.8.azurestaticapps.net
+- Successful dashboard deployment: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42146812112
+- Successful checks: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42146812107
+- Cloud verification: `cloud-verification.json`; real Blob download, charts, filters, pagination, empty results and CORS passed
 - Final report: generate after cloud evidence review
 - Team video: to be recorded by both team members
