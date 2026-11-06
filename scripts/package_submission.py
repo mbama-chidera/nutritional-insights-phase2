@@ -10,7 +10,7 @@ assert len(reader.pages)==13
 assert sum(len(page.images) for page in reader.pages)==9
 target=ROOT/'output/Phase2_Submission.zip'
 with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED) as archive:
-    for name in ['README.md','.gitignore','provided-ui.html','phase1/All_Diets.csv','output/pdf/Cloud_Dashboard_Phase2_Report.pdf']:
+    for name in ['README.md','.gitignore','.gitattributes','provided-ui.html','phase1/All_Diets.csv','output/pdf/Cloud_Dashboard_Phase2_Report.pdf']:
         archive.write(ROOT/name,name)
     for directory in ['backend','frontend','tests','scripts','docs','evidence','.github']:
         for path in sorted((ROOT/directory).rglob('*')):
