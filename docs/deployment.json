@@ -1,0 +1,13 @@
+{
+  "subscription_id": "8567601d-8c5c-4984-8c9c-deafc9955b93",
+  "resource_group": "diet-analysis-phase2-rg",
+  "location": "canadacentral",
+  "storage_account": "dietp28567601d",
+  "function_app": "diet-insights-phase2-8567601d",
+  "static_web_app": "diet-dashboard-phase2-8567601d",
+  "repository": "https://github.com/mbama-chidera/nutritional-insights-phase2",
+  "dataset_sha256": "0851fcea5d150bb14a97b4de9b493ebf4dcc927201341249d3ee9ac5ecf7f356",
+  "dataset_bytes": 703100,
+  "function_url": "https://diet-insights-phase2-8567601d.azurewebsites.net",
+  "dashboard_url": "https://zealous-bush-0aaed4f10.8.azurestaticapps.net"
+}

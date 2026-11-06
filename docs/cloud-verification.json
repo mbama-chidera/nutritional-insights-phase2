@@ -1,0 +1,23 @@
+{
+  "status": "passed",
+  "function_url": "https://diet-insights-phase2-8567601d.azurewebsites.net",
+  "dashboard_url": "https://zealous-bush-0aaed4f10.8.azurestaticapps.net",
+  "metadata": {
+    "execution_ms": 612.41,
+    "generated_at": "2026-11-06T01:53:25.165402+00:00",
+    "source": "Azure Blob Storage",
+    "blob": "All_Diets.csv",
+    "download_bytes": 703100,
+    "request_id": "a7cb77f89ef04bd7a9170704d343d14c"
+  },
+  "total_recipes": 7806,
+  "keto_recipes": 1512,
+  "checks": [
+    "private Blob download",
+    "all diets and four chart datasets",
+    "diet filter",
+    "pagination",
+    "empty results",
+    "CORS origin"
+  ]
+}

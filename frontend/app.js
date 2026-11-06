@@ -1,7 +1,7 @@
 /* SVG charts use only values returned by the analysis endpoint. */
 "use strict";
 const $ = id => document.getElementById(id);
-const colors = ["#26745d", "#edac57", "#7c9fb2", "#ac8cb3", "#a4b65b"];
+const colors = ["#2563b8", "#64748b", "#a5b9d2", "#153866", "#6e9fdb"];
 const dietColors = {dash: colors[0], keto: colors[1], mediterranean: colors[2], paleo: colors[3], vegan: colors[4]};
 const label = name => name === "dash" ? "DASH" : name.charAt(0).toUpperCase() + name.slice(1);
 const fmt = value => Number(value).toLocaleString(undefined, {maximumFractionDigits: 2});
@@ -62,7 +62,7 @@ function renderHeatmap(rows) {
     text(root,121,y+height/2+4,label(row.diet),{"text-anchor":"end"});
     keys.forEach((key,j)=>{
       const intensity=row[key]/max;
-      const cell=svg("rect",{x:130+j*123,y,width:120,height:height-3,rx:4,fill:`rgb(${Math.round(233-206*intensity)},${Math.round(243-136*intensity)},${Math.round(228-145*intensity)})`});
+      const cell=svg("rect",{x:130+j*123,y,width:120,height:height-3,rx:1,fill:`rgb(${Math.round(238-206*intensity)},${Math.round(244-154*intensity)},${Math.round(252-78*intensity)})`});
       root.append(title(cell,`${row.diet}: ${key} ${fmt(row[key])} g`));
       text(root,190+j*123,y+height/2+4,fmt(row[key]),{"text-anchor":"middle",style:`fill:${intensity>.65?'white':'#193b37'}`});
     });
