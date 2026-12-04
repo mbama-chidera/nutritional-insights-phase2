@@ -1,19 +1,204 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nutritional Insights | Cloud Dashboard</title><link rel="stylesheet" href="styles.css"><script src="config.js" defer></script><script src="app.js" defer></script></head>
-<body>
-<header><div class="shell masthead"><a class="brand" href="./">Nutritional Insights</a><span class="phase">Cloud Computing · Phase 2</span></div></header>
-<main class="shell">
-<section class="intro"><div><h1>Nutrition dashboard</h1><p class="lede">Compare recipe nutrients across DASH, keto, Mediterranean, paleo and vegan diets.</p></div><div class="live"><span id="connectionDot"></span><span id="connectionLabel">Waiting for connection</span></div></section>
-<section class="stats" aria-label="Dataset overview"><article><span>Recipes in dataset</span><strong id="totalRecipes">—</strong></article><article><span>Matching recipes</span><strong id="matchingRecipes">—</strong></article><article><span>Diets shown</span><strong id="dietCount">—</strong></article><article><span>Function execution</span><strong id="execution">—</strong></article></section>
-<section class="controls panel" aria-labelledby="filterTitle"><div><h2 id="filterTitle">Explore the dataset</h2><p>Filter all charts and the recipe table together.</p></div><form id="filters"><label>Diet type<select id="diet"><option value="all">All diet types</option><option value="dash">DASH</option><option value="keto">Keto</option><option value="mediterranean">Mediterranean</option><option value="paleo">Paleo</option><option value="vegan">Vegan</option></select></label><label>Recipe or cuisine<input id="search" type="search" maxlength="100" placeholder="Try chicken or Italian"></label><button type="submit">Get insights <span aria-hidden="true">↗</span></button><button type="button" id="refresh" class="secondary">Refresh</button></form></section>
-<div id="status" role="status" aria-live="polite">Connect to the Azure Function to load the dataset.</div>
-<section class="charts" aria-label="Nutritional visualizations">
-<article class="panel chart-card"><div class="chart-heading"><div><h2>Average macronutrients</h2><p>Protein, carbs and fat by diet · grams per recipe</p></div></div><div id="barChart" class="chart" role="img" aria-label="Average macronutrients bar chart"></div><div class="legend"><span><i class="protein"></i>Protein</span><span><i class="carbs"></i>Carbs</span><span><i class="fat"></i>Fat</span></div></article>
-<article class="panel chart-card"><div class="chart-heading"><div><h2>Recipes by diet</h2><p>Number of matching recipes in each diet</p></div></div><div id="pieChart" class="chart" role="img" aria-label="Recipe distribution pie chart"></div><div id="pieLegend" class="legend"></div></article>
-<article class="panel chart-card"><div class="chart-heading"><div><h2>Macronutrient heatmap</h2><p>Average grams per recipe · darker means more</p></div></div><div id="heatmap" class="chart" role="img" aria-label="Diet macronutrient heatmap"></div></article>
-<article class="panel chart-card"><div class="chart-heading"><div><h2>Protein-rich recipes</h2><p>Top five per diet · protein against carbohydrates</p></div></div><div id="scatterPlot" class="chart" role="img" aria-label="Top protein recipes scatter plot"></div><p class="hint">Hover over a point for its recipe and cuisine.</p></article>
-</section>
-<section class="panel recipes"><div class="table-heading"><div><h2>Recipes</h2></div><button type="button" id="getRecipes" class="secondary">Get recipes</button></div><div class="table-scroll"><table><caption class="sr-only">Matching recipes with macronutrients in grams per complete recipe</caption><thead><tr><th>Recipe</th><th>Diet</th><th>Cuisine</th><th>Protein</th><th>Carbs</th><th>Fat</th></tr></thead><tbody id="recipes"><tr><td colspan="6">No results loaded.</td></tr></tbody></table></div><nav class="pagination" aria-label="Recipe pages"><span id="pageLabel">Page —</span><div><button id="previous" class="secondary" disabled>Previous</button><button id="next" class="secondary" disabled>Next</button></div></nav></section>
-<section class="metadata"><p><strong>About these values</strong> Nutrients are measured per complete recipe. Serving sizes are not available. Missing or invalid nutrient values are replaced with dataset column averages.</p><p id="sourceMetadata">Source and update time will appear after a successful request.</p></section>
-</main><footer><div class="shell">Mbama Chidera &amp; Abel Fekadu <span>Cloud-Native Nutritional Insights · Phase 2</span></div></footer>
-</body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nutritional Insights</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.0.0/dist/tailwind.min.css" rel="stylesheet">
+    <link href="styles.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    <script src="config.js"></script>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col">
+
+    <header class="bg-blue-600 p-4 text-white">
+        <div class="container mx-auto flex items-center justify-between gap-4">
+            <h1 class="text-2xl md:text-3xl font-semibold">Nutritional Insights</h1>
+            <div id="userBox" class="hidden flex items-center gap-3">
+                <span id="userAvatar" class="avatar"></span>
+                <span class="text-right leading-tight">
+                    <span id="userName" class="block font-semibold"></span>
+                    <span id="userProvider" class="block text-xs text-blue-100"></span>
+                </span>
+                <button id="logoutBtn" class="bg-white text-blue-700 font-semibold py-1 px-3 rounded hover:bg-blue-50">Logout</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ============================ LOGIN / REGISTER ============================ -->
+    <main id="authView" class="hidden flex-1 container mx-auto p-6 flex items-start justify-center">
+        <div class="bg-white p-6 shadow-lg rounded-lg w-full max-w-md mt-8">
+            <h2 class="text-2xl font-semibold mb-1">Welcome</h2>
+            <p class="text-sm text-gray-600 mb-4">Sign in or create an account to view the dashboard.</p>
+
+            <div class="flex border-b mb-4" role="tablist">
+                <button id="tabLogin" class="tab tab-active" role="tab">Login</button>
+                <button id="tabRegister" class="tab" role="tab">Register</button>
+            </div>
+
+            <div id="authError" class="hidden mb-4 p-3 rounded bg-red-100 text-red-700 text-sm" role="alert"></div>
+
+            <form id="loginForm" class="space-y-3" autocomplete="on">
+                <label class="block text-sm text-gray-700">Email
+                    <input name="email" type="email" required autocomplete="email" class="mt-1 p-2 border rounded w-full">
+                </label>
+                <label class="block text-sm text-gray-700">Password
+                    <input name="password" type="password" required autocomplete="current-password" class="mt-1 p-2 border rounded w-full">
+                </label>
+                <button type="submit" class="w-full bg-blue-600 text-white py-2 px-4 rounded hover:bg-blue-700">Login</button>
+            </form>
+
+            <form id="registerForm" class="space-y-3 hidden" autocomplete="on">
+                <label class="block text-sm text-gray-700">Full name
+                    <input name="name" type="text" required maxlength="80" autocomplete="name" class="mt-1 p-2 border rounded w-full">
+                </label>
+                <label class="block text-sm text-gray-700">Email
+                    <input name="email" type="email" required autocomplete="email" class="mt-1 p-2 border rounded w-full">
+                </label>
+                <label class="block text-sm text-gray-700">Password
+                    <input name="password" type="password" required minlength="8" autocomplete="new-password" class="mt-1 p-2 border rounded w-full">
+                    <span class="text-xs text-gray-500">At least 8 characters, with a letter and a number.</span>
+                </label>
+                <label class="block text-sm text-gray-700">Confirm password
+                    <input name="confirm" type="password" required minlength="8" autocomplete="new-password" class="mt-1 p-2 border rounded w-full">
+                </label>
+                <button type="submit" class="w-full bg-green-600 text-white py-2 px-4 rounded hover:bg-green-700">Create account</button>
+            </form>
+
+            <div class="flex items-center my-5 text-gray-400 text-sm"><span class="flex-1 border-t"></span><span class="px-3">or continue with</span><span class="flex-1 border-t"></span></div>
+            <div class="grid grid-cols-2 gap-3">
+                <button data-provider="google" class="oauth-btn border py-2 px-4 rounded hover:bg-gray-50 font-semibold">Google</button>
+                <button data-provider="github" class="oauth-btn bg-gray-900 text-white py-2 px-4 rounded hover:bg-black font-semibold">GitHub</button>
+            </div>
+            <p id="oauthNote" class="hidden text-xs text-gray-500 mt-2"></p>
+        </div>
+    </main>
+
+    <!-- ================================ DASHBOARD ================================ -->
+    <main id="dashboardView" class="hidden flex-1 container mx-auto p-6">
+
+        <section class="mb-8 grid grid-cols-2 lg:grid-cols-4 gap-4" id="summary"></section>
+
+        <!-- Explore Nutritional Insights -->
+        <section class="mb-8">
+            <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+                <h2 class="text-2xl font-semibold">Explore Nutritional Insights</h2>
+                <span id="versionInfo" class="text-xs text-gray-500"></span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                <div class="bg-white p-4 shadow-lg rounded-lg">
+                    <h3 class="font-semibold">Bar Chart</h3>
+                    <p class="text-sm text-gray-600">Average macronutrient content by diet type.</p>
+                    <div class="chart-box"><canvas id="barChart"></canvas></div>
+                </div>
+                <div class="bg-white p-4 shadow-lg rounded-lg">
+                    <h3 class="font-semibold">Scatter Plot</h3>
+                    <p class="text-sm text-gray-600">Nutrient relationships (protein vs carbs).</p>
+                    <div class="chart-box"><canvas id="scatterPlot"></canvas></div>
+                </div>
+                <div class="bg-white p-4 shadow-lg rounded-lg">
+                    <h3 class="font-semibold">Heatmap</h3>
+                    <p class="text-sm text-gray-600">Nutrient correlations.</p>
+                    <div id="heatmap" class="chart-box heatmap"></div>
+                </div>
+                <div class="bg-white p-4 shadow-lg rounded-lg">
+                    <h3 class="font-semibold">Pie Chart</h3>
+                    <p class="text-sm text-gray-600">Recipe distribution by diet type.</p>
+                    <div class="chart-box"><canvas id="pieChart"></canvas></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Filters and Data Interaction -->
+        <section class="mb-8">
+            <h2 class="text-2xl font-semibold mb-4">Filters and Data Interaction</h2>
+            <form id="filterForm" class="bg-white p-4 shadow-lg rounded-lg">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                    <input id="searchInput" type="search" placeholder="Search recipes by keyword (e.g. salmon bowl)" class="p-2 border rounded lg:col-span-2" maxlength="100">
+                    <select id="dietSelect" class="p-2 border rounded" aria-label="Diet type"><option value="all">All Diet Types</option></select>
+                    <select id="cuisineSelect" class="p-2 border rounded" aria-label="Cuisine"><option value="all">All Cuisines</option></select>
+                    <select id="sortSelect" class="p-2 border rounded" aria-label="Sort by">
+                        <option value="name">Sort: Name (A–Z)</option>
+                        <option value="protein_desc">Protein (high → low)</option>
+                        <option value="protein_asc">Protein (low → high)</option>
+                        <option value="carbs_desc">Carbs (high → low)</option>
+                        <option value="carbs_asc">Carbs (low → high)</option>
+                        <option value="fat_desc">Fat (high → low)</option>
+                        <option value="fat_asc">Fat (low → high)</option>
+                        <option value="calories_desc">Calories (high → low)</option>
+                        <option value="calories_asc">Calories (low → high)</option>
+                    </select>
+                    <select id="pageSizeSelect" class="p-2 border rounded" aria-label="Results per page">
+                        <option value="10">10 per page</option><option value="25">25 per page</option><option value="50">50 per page</option>
+                    </select>
+                </div>
+                <div class="flex flex-wrap gap-3 mt-3">
+                    <button type="submit" class="bg-blue-600 text-white py-2 px-4 rounded hover:bg-blue-700">Search</button>
+                    <button type="button" id="resetFilters" class="bg-gray-200 py-2 px-4 rounded hover:bg-gray-300">Reset</button>
+                </div>
+            </form>
+
+            <div class="bg-white shadow-lg rounded-lg mt-4 overflow-x-auto">
+                <table class="min-w-full text-sm">
+                    <thead class="bg-gray-50 text-left text-gray-700">
+                        <tr><th class="p-3">Recipe</th><th class="p-3">Diet</th><th class="p-3">Cuisine</th>
+                            <th class="p-3 text-right">Protein (g)</th><th class="p-3 text-right">Carbs (g)</th>
+                            <th class="p-3 text-right">Fat (g)</th><th class="p-3 text-right">Calories</th></tr>
+                    </thead>
+                    <tbody id="recipeRows"></tbody>
+                </table>
+            </div>
+
+            <!-- Pagination -->
+            <div class="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4">
+                <span id="resultInfo" class="text-sm text-gray-600"></span>
+                <nav id="pagination" class="flex flex-wrap justify-center gap-2" aria-label="Pagination"></nav>
+            </div>
+        </section>
+
+        <!-- API Data Interaction -->
+        <section class="mb-8">
+            <h2 class="text-2xl font-semibold mb-4">API Data Interaction</h2>
+            <div class="flex flex-wrap gap-4">
+                <button id="btnInsights" class="bg-blue-600 text-white py-2 px-4 rounded hover:bg-blue-700">Get Nutritional Insights</button>
+                <button id="btnRecipes" class="bg-green-600 text-white py-2 px-4 rounded hover:bg-green-700">Get Recipes</button>
+                <button id="btnClusters" class="bg-purple-600 text-white py-2 px-4 rounded hover:bg-purple-700">Get Clusters</button>
+            </div>
+            <p id="apiInfo" class="text-sm text-gray-600 mt-3 font-mono"></p>
+            <div id="clusterCards" class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4"></div>
+        </section>
+
+        <!-- Cache & processing -->
+        <section class="mb-8">
+            <h2 class="text-2xl font-semibold mb-4">Caching &amp; Data Processing</h2>
+            <div class="bg-white p-4 shadow-lg rounded-lg">
+                <p class="text-sm text-gray-600 mb-3">Cleaning and result calculation run only when <code>All_Diets.csv</code> changes (blob trigger). Every chart request is served from cache.</p>
+                <div id="processingStats" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full text-sm">
+                        <thead class="bg-gray-50 text-left"><tr><th class="p-2">Time</th><th class="p-2">Action</th><th class="p-2">Version</th><th class="p-2">Rows (raw → clean)</th><th class="p-2">Clean / Calc (ms)</th><th class="p-2">Source</th></tr></thead>
+                        <tbody id="runRows"></tbody>
+                    </table>
+                </div>
+                <button id="btnStatus" class="mt-3 bg-gray-200 py-1 px-3 rounded hover:bg-gray-300 text-sm">Refresh status</button>
+            </div>
+        </section>
+
+        <!-- Security & Compliance -->
+        <section class="mb-8">
+            <h2 class="text-2xl font-semibold mb-4">Security &amp; Compliance</h2>
+            <div class="bg-white p-4 shadow-lg rounded-lg">
+                <h3 class="font-semibold mb-2">Security Status</h3>
+                <dl id="securityList" class="text-sm text-gray-600 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1"></dl>
+            </div>
+        </section>
+    </main>
+
+    <footer class="bg-blue-600 p-4 text-white text-center mt-10">
+        <p>&copy; 2025 Nutritional Insights. All Rights Reserved.</p>
+    </footer>
+
+    <div id="toast" class="toast hidden"></div>
+    <script src="app.js"></script>
+</body>
+</html>

@@ -1,67 +1,61 @@
-# Nutritional Insights Phase 2
+# Nutritional Insights – Phase 3
 
-Cloud dashboard by Mbama Chidera and Abel Fekadu for CPSY 300.
+Cloud dashboard by Mbama Chidera and Abel Fekadu for CPSY 300. Phase 3 adds caching (clean and calculate once per file change), paged data interaction, and security (accounts, OAuth, encryption) to the Phase 2 dashboard.
 
 ## Architecture
 
-Browser → Azure Static Web Apps → HTTP Azure Function → private Azure Blob Storage.
+```
+Blob Storage: datasets/All_Diets.csv
+        │  (Event Grid → blob trigger, once per upload)
+        ▼
+process_dataset (Azure Function)
+  SHA-256 version check → clean (core/cleaning.py) → cleaned/All_Diets_clean.csv
+                        → calculate all charts (core/analytics.py) → Cosmos DB "cache" document
+        │
+        ▼
+HTTP API (same Function App)          Static Web App (frontend/)
+  /api/auth/*  register, login,  ◄──── login screen + dashboard
+               GitHub/Google OAuth      charts, filters, paged recipe search,
+  /api/insights /api/recipes            "Caching & Data Processing" panel
+  /api/clusters /api/diets
+  /api/status   /api/health
+```
 
-The frontend calls `GET /api/insights` on the configured Function App. Python downloads the actual CSV on each request, validates and cleans nutrient values, applies filters, calculates chart datasets, and returns JSON with execution time and source metadata. SVG charts are drawn from that response. No storage credentials reach the browser.
+* **Clean once, calculate once.** The CSV is never read per request. The blob trigger cleans it and stores every chart result in one Cosmos DB document. Requests are served from worker memory, then Cosmos DB. Re-uploading identical content is detected by its SHA-256 and skipped.
+* **Data interaction.** `/api/recipes` supports diet, cuisine and text search, sorting and pagination (max 100 per page).
+* **Security.** Passwords hashed with bcrypt. Email and name encrypted with Fernet (AES) before they reach Cosmos DB, with an HMAC lookup key for the email. Signed JWTs (8 h). Optional GitHub and Google OAuth. Storage and Cosmos DB are encrypted at rest by Azure; HTTPS only; private blobs; CORS locked to the dashboard origin.
 
 ## Project structure
 
-- `backend/`: Python v2 HTTP-triggered Azure Function, validation and calculations.
-- `frontend/`: static HTML/CSS/JavaScript dashboard based on the supplied UI structure.
-- `phase1/`: original analysis and dataset retained for traceability.
-- `tests/`: calculation, filtering and HTTP handler regression tests.
-- `scripts/`: local preview and deployment support.
-- `docs/`: submission plan and architecture notes.
-
-## Features
-
-- Bar chart of average protein, carbohydrates and fat by diet.
-- Pie chart of matching recipe counts by diet.
-- Heatmap of average macronutrients (not a correlation matrix).
-- Scatter plot of protein versus carbohydrates for the top five protein recipes per diet.
-- All five diet filters, recipe/cuisine search, refresh, recipe table and pagination.
-- Function execution time, dataset size, update time, loading and error states.
-- No fabricated cloud data: the local preview is explicitly labeled local.
-
-Values describe complete recipes. Serving sizes are unavailable. Missing, negative and nonfinite nutrients are replaced with the full dataset's valid column means before filtering. A dataset with no valid values in a required nutrient column is rejected.
+- `backend/` – Python v2 Azure Functions app (`function_app.py`, `core/`), `dev_server.py` for local runs, `tests/` (pytest).
+- `frontend/` – static dashboard (deployed to Azure Static Web Apps). `config.js` holds the Function App URL.
+- `data/` – the real `All_Diets.csv` (7,806 recipes) plus `All_Diets_v1.csv` / `All_Diets_v2.csv` for the "file changed" demo (`python data/make_sample_data.py --from data/All_Diets.csv`).
+- `infra/` – `deploy.sh` (new deployment), `upgrade_existing.sh` (upgrade Phase 2 resources), `upload_dataset.sh`, `cleanup.sh`.
+- `phase1/` – original Phase 1 analysis and dataset, kept for traceability.
+- `docs/phase3/PRESENTATION_SCRIPT.md` – demo script for the video. `docs/` and `evidence/` also hold the Phase 2 submission material.
 
 ## Local development
 
-Run `python scripts/serve_local.py` from this directory, then open `http://127.0.0.1:8080`.
-This helper exercises the same calculation module but is **not** an Azure Functions host or cloud deployment.
+```
+pip install -r backend/requirements.txt pytest
+python -m pytest -q backend/tests
+python backend/dev_server.py        # http://localhost:4280
+```
 
-For Azure Functions Core Tools, install `backend/requirements.txt`, copy `backend/local.settings.example.json` to `backend/local.settings.json`, set storage configuration, then run `func start` from `backend/`.
-
-Tests: `python -m unittest discover -s tests -v`.
+`dev_server.py` uses `backend/local_data/` instead of Blob Storage and Cosmos DB, and watches `backend/local_data/blob/datasets/All_Diets.csv` as a stand-in for the blob trigger. Copy `data/All_Diets_v2.csv` over that file to see one new `processed` run.
 
 ## Cloud configuration
 
-Function environment variables:
-
 | Setting | Purpose |
 | --- | --- |
-| `DATA_STORAGE_ACCOUNT_URL` | HTTPS Blob Storage account endpoint |
-| `DATA_CONTAINER` | Dataset container, normally `datasets` |
-| `DATA_BLOB` | Dataset blob, normally `All_Diets.csv` |
-| `DATA_STORAGE_CONNECTION_STRING` | Optional server-only alternative to managed identity |
-| `AzureWebJobsStorage` | Function host storage configuration |
+| `AZURE_STORAGE_CONNECTION_STRING` | Storage account holding the dataset (also used by the blob trigger). Falls back to Phase 2's `DATA_STORAGE_CONNECTION_STRING`. |
+| `BLOB_CONTAINER` / `BLOB_NAME` | Dataset location, default `datasets` / `All_Diets.csv` (Phase 2's `DATA_CONTAINER` / `DATA_BLOB` also work). |
+| `BLOB_TRIGGER_SOURCE` | `EventGrid` (Flex Consumption) or `LogsAndContainerScan`. |
+| `COSMOS_ENDPOINT`, `COSMOS_KEY`, `COSMOS_DATABASE` | Cosmos DB (serverless) for the cache and users. |
+| `JWT_SECRET`, `FIELD_ENCRYPTION_KEY`, `PII_HMAC_KEY` | Token signing and PII encryption keys. Generated by the infra scripts. |
+| `FRONTEND_URL`, `PUBLIC_API_BASE` | Used for OAuth redirects. |
+| `GITHUB_CLIENT_ID/SECRET`, `GOOGLE_CLIENT_ID/SECRET` | Optional OAuth apps. Callback: `<api>/api/auth/<provider>/callback`. |
 
-Grant the Function App's managed identity **Storage Blob Data Reader** on the dataset container. Keep dataset blobs private. Configure Function App CORS for the deployed dashboard origin, not `*`. Set `frontend/config.js` to the public Function App base URL. The API is intentionally anonymous and read-only to allow the public class dashboard to work; it returns only dataset-derived results. It does not provide write/delete operations.
+Deploy everything new: `LOCATION=canadacentral ./infra/deploy.sh` (Git Bash or WSL). Demo a file change: `./infra/upload_dataset.sh <storage> <rg> data/All_Diets_v2.csv`.
 
-Do not commit connection strings, tokens, local settings or deployment credentials. This repository's ignore rules exclude local tool/dependency folders.
-
-## Submission
-
-See `docs/submission-checklist.md`. The final report is `output/pdf/Cloud_Dashboard_Phase2_Report.pdf`, with nine reviewed screenshots and clickable deployment links.
-
-- Dashboard: https://zealous-bush-0aaed4f10.8.azurestaticapps.net
-- Function: https://diet-insights-phase2-8567601d.azurewebsites.net/api/insights
-- Deployment workflow: https://github.com/mbama-chidera/nutritional-insights-phase2/actions/runs/42146812112
-
-The actual cloud endpoint and deployed browser flows passed verification. A completed local preview is not evidence of Azure deployment. Submit the team video separately; no recording is included in the archive. The repository is private, so ensure the instructor has access.
-
-Keep deployments available until the team video has been recorded and links verified. Delete only this project's resource group after an explicit request; do not delete unrelated coursework resources.
+Do not commit connection strings, keys or `local.settings.json`.

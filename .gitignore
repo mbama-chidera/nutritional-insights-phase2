@@ -11,3 +11,6 @@ test-results/
 .deps/
 tmp/
 output/*.zip
+backend/local_data/
+.pytest_cache/
+.python_packages/

@@ -1,0 +1,7 @@
+.venv
+.git
+tests
+__pycache__
+local.settings.json
+local_data
+dev_server.py

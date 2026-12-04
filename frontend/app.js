@@ -1,141 +1,390 @@
-/* SVG charts use only values returned by the analysis endpoint. */
-"use strict";
-const $ = id => document.getElementById(id);
-const colors = ["#2563b8", "#64748b", "#a5b9d2", "#153866", "#6e9fdb"];
-const dietColors = {dash: colors[0], keto: colors[1], mediterranean: colors[2], paleo: colors[3], vegan: colors[4]};
-const label = name => name === "dash" ? "DASH" : name.charAt(0).toUpperCase() + name.slice(1);
-const fmt = value => Number(value).toLocaleString(undefined, {maximumFractionDigits: 2});
-let currentPage = 1, lastResult = null, loading = false;
-function svg(tag, attrs = {}, content = "") {
-  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
-  if (content !== "") el.textContent = content;
-  return el;
-}
-function chart(id) {
-  const root = svg("svg", {viewBox: "0 0 540 270", "aria-hidden": "true"});
-  $(id).replaceChildren(root); return root;
-}
-function text(root, x, y, value, attrs = {}) { root.append(svg("text", {x,y,...attrs}, value)); }
-function title(node, value) { node.append(svg("title", {}, value)); return node; }
-function empty(id) { $(id).replaceChildren(); $(id).textContent = "No matching recipes"; }
-function renderBar(rows) {
-  if (!rows.length) return empty("barChart");
-  const root = chart("barChart"), max = Math.ceil(Math.max(...rows.flatMap(r => [r.protein,r.carbs,r.fat])) / 50) * 50 || 50;
-  for (let i=0;i<=4;i++) {
-    const y = 222-i*48;
-    root.append(svg("line", {x1:43,y1:y,x2:525,y2:y,stroke:"#e7ece6"}));
-    text(root,35,y+4,fmt(max*i/4),{"text-anchor":"end"});
+/* Nutritional Insights – Phase 3 front end.
+ * 1. Shows login/register until the user has a valid session token.
+ * 2. After login, loads charts (precomputed, cached server-side), recipes with
+ *    search / diet filter / pagination, clusters, and cache/security status.
+ */
+(function () {
+  "use strict";
+
+  const API = ((window.APP_CONFIG && window.APP_CONFIG.API_BASE) || "").replace(/\/$/, "");
+  const TOKEN_KEY = "ni_token";
+  const NONCE_KEY = "ni_oauth_nonce";
+  const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
+
+  const $ = (id) => document.getElementById(id);
+  const charts = {};
+  const state = { page: 1, diets: [] };
+
+  // ------------------------------------------------------------------ helpers
+  function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
-  const group = 480/rows.length, width = Math.min(22,group/5);
-  rows.forEach((row,i) => {
-    const center = 44+group*(i+.5);
-    ["protein","carbs","fat"].forEach((key,j) => {
-      const height=row[key]/max*192;
-      root.append(title(svg("rect",{x:center+(j-1.5)*width,y:222-height,width:width-2,height,rx:2,fill:colors[j]}),`${label(row.diet)} ${key}: ${fmt(row[key])} g`));
+  const fmt = (n, d = 1) => (n == null ? "–" : Number(n).toLocaleString(undefined, { maximumFractionDigits: d }));
+  const cap = (s) => ({ github: "GitHub", dash: "DASH" }[String(s).toLowerCase()] || String(s).replace(/\b\w/g, (c) => c.toUpperCase()));
+
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.add("hidden"), 3500);
+  }
+
+  function token() {
+    try { return sessionStorage.getItem(TOKEN_KEY); } catch (e) { return null; }
+  }
+  function setToken(t) {
+    try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+  }
+
+  async function api(path, { method = "GET", body, auth = true } = {}) {
+    const headers = { Accept: "application/json" };
+    if (body) headers["Content-Type"] = "application/json";
+    if (auth && token()) headers.Authorization = "Bearer " + token();
+    const started = performance.now();
+    const res = await fetch(API + "/api/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const data = await res.json().catch(() => ({}));
+    const meta = {
+      status: res.status,
+      cache: res.headers.get("X-Cache"),
+      source: res.headers.get("X-Data-Source"),
+      serverMs: res.headers.get("X-Response-Time-ms"),
+      totalMs: (performance.now() - started).toFixed(0),
+    };
+    if (res.status === 401 && auth) { logout("Your session has expired. Please log in again."); }
+    if (!res.ok) { const err = new Error(data.error || "Request failed (" + res.status + ")"); err.meta = meta; throw err; }
+    return { data, meta };
+  }
+
+  function showApiInfo(label, meta) {
+    const parts = [label, meta.status + " OK"];
+    if (meta.cache) parts.push("cache " + meta.cache);
+    if (meta.source) parts.push("source: " + meta.source);
+    if (meta.serverMs) parts.push("server " + meta.serverMs + " ms");
+    parts.push("round-trip " + meta.totalMs + " ms");
+    $("apiInfo").textContent = parts.join(" · ");
+  }
+
+  // --------------------------------------------------------------------- auth
+  function showAuthError(msg) {
+    const box = $("authError");
+    box.textContent = msg || "";
+    box.classList.toggle("hidden", !msg);
+  }
+
+  function switchTab(which) {
+    const login = which === "login";
+    $("tabLogin").classList.toggle("tab-active", login);
+    $("tabRegister").classList.toggle("tab-active", !login);
+    $("loginForm").classList.toggle("hidden", !login);
+    $("registerForm").classList.toggle("hidden", login);
+    showAuthError("");
+  }
+
+  async function onLogin(e) {
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      const { data } = await api("auth/login", { method: "POST", auth: false,
+        body: { email: f.email.value, password: f.password.value } });
+      f.reset();
+      startSession(data.token);
+    } catch (err) { showAuthError(err.message); }
+    finally { btn.disabled = false; }
+  }
+
+  async function onRegister(e) {
+    e.preventDefault();
+    const f = e.target;
+    if (f.password.value !== f.confirm.value) return showAuthError("Passwords do not match.");
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      const { data } = await api("auth/register", { method: "POST", auth: false,
+        body: { name: f.name.value, email: f.email.value, password: f.password.value } });
+      f.reset();
+      startSession(data.token);
+      toast("Account created. Welcome!");
+    } catch (err) { showAuthError(err.message); }
+    finally { btn.disabled = false; }
+  }
+
+  function startOAuth(provider) {
+    const nonce = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    try { sessionStorage.setItem(NONCE_KEY, nonce); } catch (e) { /* ignore */ }
+    window.location.href = API + "/api/auth/" + provider + "/login?nonce=" + encodeURIComponent(nonce);
+  }
+
+  async function loadProviders() {
+    let enabled = [];
+    try { enabled = (await api("auth/providers", { auth: false })).data.providers || []; } catch (e) { /* ignore */ }
+    const missing = [];
+    document.querySelectorAll(".oauth-btn").forEach((b) => {
+      const ok = enabled.includes(b.dataset.provider);
+      b.disabled = !ok;
+      b.title = ok ? "" : "Not configured on the server";
+      if (!ok) missing.push(cap(b.dataset.provider));
     });
-    text(root,center,244,label(row.diet),{"text-anchor":"middle","font-size":rows.length>4?10:11});
-  });
-}
-function renderPie(rows) {
-  $("pieLegend").replaceChildren();
-  if (!rows.length) return empty("pieChart");
-  const root=chart("pieChart"),total=rows.reduce((sum,r)=>sum+r.count,0),cx=270,cy=128,radius=100;
-  let angle=-Math.PI/2;
-  rows.forEach(row=>{
-    const fraction=row.count/total,next=angle+fraction*Math.PI*2,color=dietColors[row.diet]||colors[0];
-    let piece;
-    if (fraction>.99999) piece=svg("circle",{cx,cy,r:radius,fill:color});
-    else piece=svg("path",{d:`M ${cx} ${cy} L ${cx+radius*Math.cos(angle)} ${cy+radius*Math.sin(angle)} A ${radius} ${radius} 0 ${fraction>.5?1:0} 1 ${cx+radius*Math.cos(next)} ${cy+radius*Math.sin(next)} Z`,fill:color,stroke:"white","stroke-width":3});
-    root.append(title(piece,`${label(row.diet)}: ${row.count} recipes (${fmt(fraction*100)}%)`));
-    const entry=document.createElement("span"),swatch=document.createElement("i");swatch.style.background=color;entry.append(swatch,document.createTextNode(`${label(row.diet)} ${fmt(fraction*100)}%`));$("pieLegend").append(entry);
-    angle=next;
-  });
-}
-function renderHeatmap(rows) {
-  if (!rows.length) return empty("heatmap");
-  const root=chart("heatmap"),keys=["protein","carbs","fat"],max=Math.max(...rows.flatMap(r=>keys.map(k=>r[k])))||1;
-  const height=Math.min(43,210/rows.length);
-  keys.forEach((key,i)=>text(root,190+i*123,24,label(key),{"text-anchor":"middle"}));
-  rows.forEach((row,i)=>{
-    const y=42+i*height;
-    text(root,121,y+height/2+4,label(row.diet),{"text-anchor":"end"});
-    keys.forEach((key,j)=>{
-      const intensity=row[key]/max;
-      const cell=svg("rect",{x:130+j*123,y,width:120,height:height-3,rx:1,fill:`rgb(${Math.round(238-206*intensity)},${Math.round(244-154*intensity)},${Math.round(252-78*intensity)})`});
-      root.append(title(cell,`${row.diet}: ${key} ${fmt(row[key])} g`));
-      text(root,190+j*123,y+height/2+4,fmt(row[key]),{"text-anchor":"middle",style:`fill:${intensity>.65?'white':'#193b37'}`});
+    const note = $("oauthNote");
+    note.textContent = missing.length ? missing.join(" and ") + " login needs client credentials in the Function App settings." : "";
+    note.classList.toggle("hidden", !missing.length);
+  }
+
+  /** Handles the redirect back from /api/auth/{provider}/callback (#token=..&nonce=..). */
+  function consumeOAuthRedirect() {
+    if (!location.hash || location.hash.length < 2) return;
+    const params = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, "", location.pathname + location.search);
+    if (params.get("error")) { showAuthError("Third-party login failed: " + params.get("error").replace(/_/g, " ")); return; }
+    const t = params.get("token");
+    if (!t) return;
+    let expected = null;
+    try { expected = sessionStorage.getItem(NONCE_KEY); sessionStorage.removeItem(NONCE_KEY); } catch (e) { /* ignore */ }
+    if (!expected || expected !== params.get("nonce")) { showAuthError("Login could not be verified. Please try again."); return; }
+    setToken(t);
+  }
+
+  function startSession(t) {
+    setToken(t);
+    boot();
+  }
+
+  function logout(message) {
+    setToken(null);
+    Object.values(charts).forEach((c) => c.destroy());
+    Object.keys(charts).forEach((k) => delete charts[k]);
+    $("dashboardView").classList.add("hidden");
+    $("userBox").classList.add("hidden");
+    $("authView").classList.remove("hidden");
+    switchTab("login");
+    if (message) showAuthError(message);
+    loadProviders();
+  }
+
+  // ---------------------------------------------------------------- dashboard
+  function renderSummary(ins) {
+    const s = ins.summary;
+    const items = [["Recipes", fmt(s.total_recipes, 0)], ["Diet types", s.diet_types],
+      ["Cuisines", s.cuisines], ["Avg calories / recipe", fmt(s.avg_calories, 0)]];
+    $("summary").innerHTML = items.map(([k, v]) => `<div class="stat"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join("");
+    $("versionInfo").textContent = "Data version " + String(ins.version).slice(0, 12) + " · computed " + new Date(ins.computed_at).toLocaleString();
+  }
+
+  function makeChart(id, config) {
+    if (charts[id]) charts[id].destroy();
+    charts[id] = new Chart($(id), config);
+  }
+
+  function renderCharts(ins) {
+    const labels = ins.bar.labels.map(cap);
+    makeChart("barChart", {
+      type: "bar",
+      data: { labels, datasets: [
+        { label: "Protein", data: ins.bar.protein, backgroundColor: COLORS[0] },
+        { label: "Carbs", data: ins.bar.carbs, backgroundColor: COLORS[1] },
+        { label: "Fat", data: ins.bar.fat, backgroundColor: COLORS[2] }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { labels: { boxWidth: 10 } } }, scales: { y: { title: { display: true, text: "grams" } } } },
     });
-  });
-}
-function renderScatter(rows) {
-  if (!rows.length) return empty("scatterPlot");
-  const root=chart("scatterPlot"),maxX=Math.max(...rows.map(r=>r.carbs))*1.1||1,maxY=Math.max(...rows.map(r=>r.protein))*1.1||1;
-  for(let i=0;i<=4;i++){
-    const y=220-i*47;
-    root.append(svg("line",{x1:52,y1:y,x2:520,y2:y,stroke:"#e7ece6"}));
-    text(root,44,y+4,Math.round(maxY*i/4),{"text-anchor":"end"});
-    text(root,52+i*117,241,Math.round(maxX*i/4),{"text-anchor":"middle"});
+
+    const byDiet = {};
+    ins.scatter.forEach((p) => (byDiet[p.diet] = byDiet[p.diet] || []).push(p));
+    makeChart("scatterPlot", {
+      type: "scatter",
+      data: { datasets: Object.keys(byDiet).sort().map((d, i) => ({ label: cap(d), data: byDiet[d], pointRadius: 2.5, backgroundColor: COLORS[i % COLORS.length] })) },
+      options: { maintainAspectRatio: false, plugins: { legend: { labels: { boxWidth: 8 } },
+        tooltip: { callbacks: { label: (c) => `${c.raw.name}: ${c.raw.x}g protein, ${c.raw.y}g carbs` } } },
+        scales: { x: { title: { display: true, text: "Protein (g)" } }, y: { title: { display: true, text: "Carbs (g)" } } } },
+    });
+
+    makeChart("pieChart", {
+      type: "pie",
+      data: { labels, datasets: [{ data: ins.pie.counts, backgroundColor: COLORS }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: "right", labels: { boxWidth: 10 } } } },
+    });
+
+    renderHeatmap(ins.heatmap);
   }
-  text(root,290,263,"Carbohydrates (g)",{"text-anchor":"middle"});
-  text(root,13,126,"Protein (g)",{transform:"rotate(-90 13 126)","text-anchor":"middle"});
-  rows.forEach(row=>root.append(title(svg("circle",{cx:52+row.carbs/maxX*468,cy:220-row.protein/maxY*188,r:5.5,fill:dietColors[row.diet]||colors[0],opacity:.85,stroke:"white","stroke-width":1.2}),`${row.name} · ${label(row.diet)} · ${row.cuisine}\nProtein ${fmt(row.protein)} g / carbs ${fmt(row.carbs)} g`)));
-}
-function renderRecipes(data) {
-  $("recipes").replaceChildren();
-  data.recipes.forEach(recipe=>{
-    const row=document.createElement("tr");
-    [recipe.name,label(recipe.diet),label(recipe.cuisine),`${fmt(recipe.protein)} g`,`${fmt(recipe.carbs)} g`,`${fmt(recipe.fat)} g`].forEach(value=>{const cell=document.createElement("td");cell.textContent=value;row.append(cell);});
-    $("recipes").append(row);
-  });
-  if(!data.recipes.length){const row=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=6;cell.textContent="No recipes match these filters.";row.append(cell);$("recipes").append(row);}
-  currentPage=data.pagination.page;
-  $("pageLabel").textContent=`Page ${currentPage} of ${data.pagination.pages} · ${fmt(data.pagination.total)} recipes`;
-  $("previous").disabled=currentPage<=1;$("next").disabled=currentPage>=data.pagination.pages;
-}
-function render(data) {
-  $("totalRecipes").textContent=fmt(data.summary.total_recipes);
-  $("matchingRecipes").textContent=fmt(data.summary.matching_recipes);
-  $("dietCount").textContent=data.summary.diet_count;
-  $("execution").textContent=`${fmt(data.metadata.execution_ms)} ms`;
-  renderBar(data.charts.averages);renderPie(data.charts.distribution);renderHeatmap(data.charts.averages);renderScatter(data.charts.top_protein);renderRecipes(data);
-  $("sourceMetadata").textContent=`${data.metadata.source} · ${data.metadata.blob} · Updated ${new Date(data.metadata.generated_at).toLocaleString()} · ${fmt(data.metadata.download_bytes)} bytes downloaded`;
-  const description=`${fmt(data.summary.matching_recipes)} matching recipes. Nutrients in grams per complete recipe.`;
-  ["barChart","pieChart","heatmap","scatterPlot"].forEach(id=>$(id).setAttribute("aria-label",`${$(id).getAttribute("aria-label").split('. ')[0]}. ${description}`));
-}
-async function load(page=1) {
-  if(loading)return;
-  loading=true;$("status").className="";$("status").textContent="Loading and analyzing the dataset…";
-  document.querySelectorAll("button").forEach(b=>b.disabled=true);
-  $("diet").disabled=true;$("search").disabled=true;
-  $("connectionLabel").textContent="Connecting…";
-  try {
-    const base=(window.APP_CONFIG?.apiBaseUrl||"").replace(/\/$/,"");
-    const params=new URLSearchParams({diet:$("diet").value,search:$("search").value.trim(),page:String(page),page_size:"10"});
-    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),90000);
-    let response;
-    try { response=await fetch(`${base}/api/insights?${params}`,{signal:controller.signal,cache:"no-store"}); } finally { clearTimeout(timeout); }
-    const data=await response.json();
-    if(!response.ok)throw new Error(data.error||`Request failed (${response.status})`);
-    if(!data.charts||!data.summary||!data.pagination||!data.metadata)throw new Error("The API returned an unexpected response.");
-    lastResult=data;render(data);
-    $("status").textContent=`${fmt(data.summary.matching_recipes)} recipes loaded. All charts use the selected filters.`;
-    $("connectionLabel").textContent=data.metadata.source==="Local development dataset"?"Local preview":"Azure connected";
-    $("connectionLabel").parentElement.classList.add("connected");
-  } catch(error) {
-    $("status").className="error";
-    $("status").textContent=(lastResult?"Could not refresh. Previous results are still displayed. ":"")+(error.name==="AbortError"?"The request timed out. Please try again.":error.message);
-    $("connectionLabel").textContent="Connection unavailable";$("connectionLabel").parentElement.classList.remove("connected");
-  } finally {
-    loading=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);
-    $("diet").disabled=false;$("search").disabled=false;
-    $("previous").disabled=!lastResult||currentPage<=1;$("next").disabled=!lastResult||currentPage>=lastResult.pagination.pages;
+
+  function heatColor(v) {
+    // -1 → blue, 0 → white, 1 → red
+    const a = Math.min(1, Math.abs(v));
+    const [r, g, b] = v >= 0 ? [220, 38, 38] : [37, 99, 235];
+    const mix = (c) => Math.round(255 + (c - 255) * a);
+    return `rgb(${mix(r)},${mix(g)},${mix(b)})`;
   }
-}
-$("filters").addEventListener("submit",event=>{event.preventDefault();load(1);});
-$("diet").addEventListener("change",()=>load(1));
-$("refresh").addEventListener("click",()=>load(currentPage));
-$("getRecipes").addEventListener("click",()=>load(1));
-$("previous").addEventListener("click",()=>load(currentPage-1));
-$("next").addEventListener("click",()=>load(currentPage+1));
-load();
+
+  function renderHeatmap(h) {
+    const n = h.labels.length;
+    const el = $("heatmap");
+    el.style.gridTemplateColumns = `4.5rem repeat(${n}, 1fr)`;
+    let html = "<div></div>" + h.labels.map((l) => `<div class="lbl">${esc(l)}</div>`).join("");
+    h.matrix.forEach((row, i) => {
+      html += `<div class="lbl">${esc(h.labels[i])}</div>`;
+      row.forEach((v, j) => {
+        html += `<div class="cell" style="background:${heatColor(v)};color:${Math.abs(v) > 0.6 ? "#fff" : "#111"}" title="${esc(h.labels[i])} vs ${esc(h.labels[j])}: ${v}">${Number(v).toFixed(2)}</div>`;
+      });
+    });
+    el.innerHTML = html;
+  }
+
+  async function loadInsights(showInfo) {
+    try {
+      const { data, meta } = await api("insights");
+      fillSelect($("dietSelect"), data.diets, "All Diet Types");
+      fillSelect($("cuisineSelect"), data.cuisines, "All Cuisines");
+      renderSummary(data);
+      if (window.Chart) renderCharts(data);
+      else { renderHeatmap(data.heatmap); toast("Chart library could not be loaded (check your network)."); }
+      if (showInfo) showApiInfo("GET /api/insights", meta);
+    } catch (err) {
+      $("summary").innerHTML = `<div class="stat col-span-2 lg:col-span-4 text-red-700">${esc(err.message)}</div>`;
+      if (showInfo) toast(err.message);
+    }
+  }
+
+  function fillSelect(sel, values, allLabel) {
+    const current = sel.value;
+    sel.innerHTML = `<option value="all">${esc(allLabel)}</option>` + values.map((v) => `<option value="${esc(v)}">${esc(cap(v))}</option>`).join("");
+    if ([...sel.options].some((o) => o.value === current)) sel.value = current;
+  }
+
+  // ------------------------------------------------- recipes + pagination
+  async function loadRecipes(page, showInfo) {
+    state.page = page || 1;
+    const params = new URLSearchParams({
+      q: $("searchInput").value.trim(), diet: $("dietSelect").value, cuisine: $("cuisineSelect").value,
+      sort: $("sortSelect").value, page_size: $("pageSizeSelect").value, page: state.page,
+    });
+    const tbody = $("recipeRows");
+    tbody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">Loading…</td></tr>`;
+    try {
+      const { data, meta } = await api("recipes?" + params.toString());
+      state.page = data.page;
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">No recipes match your search.</td></tr>`;
+      } else {
+        tbody.innerHTML = data.items.map((r) => `<tr class="border-t hover:bg-gray-50">
+          <td class="p-3">${esc(r.recipe_name)}</td><td class="p-3">${esc(cap(r.diet_type))}</td><td class="p-3">${esc(cap(r.cuisine_type))}</td>
+          <td class="p-3 text-right">${fmt(r.protein)}</td><td class="p-3 text-right">${fmt(r.carbs)}</td>
+          <td class="p-3 text-right">${fmt(r.fat)}</td><td class="p-3 text-right">${fmt(r.calories, 0)}</td></tr>`).join("");
+      }
+      const from = data.total ? (data.page - 1) * data.page_size + 1 : 0;
+      const to = Math.min(data.total, data.page * data.page_size);
+      $("resultInfo").textContent = `Showing ${from}–${to} of ${data.total.toLocaleString()} recipes · page ${data.page} of ${data.total_pages}`;
+      renderPagination(data);
+      if (showInfo) showApiInfo("GET /api/recipes", meta);
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-red-700">${esc(err.message)}</td></tr>`;
+    }
+  }
+
+  function pageList(current, total) {
+    const pages = new Set([1, total, current, current - 1, current + 1, current - 2, current + 2]);
+    const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+    const out = [];
+    sorted.forEach((p, i) => { if (i && p - sorted[i - 1] > 1) out.push("…"); out.push(p); });
+    return out;
+  }
+
+  function renderPagination(data) {
+    const nav = $("pagination");
+    const btn = (label, page, { disabled = false, active = false } = {}) =>
+      `<button class="page-btn${active ? " active" : ""}" data-page="${page}" ${disabled ? "disabled" : ""} ${active ? 'aria-current="page"' : ""}>${label}</button>`;
+    let html = btn("Previous", data.page - 1, { disabled: !data.has_prev });
+    pageList(data.page, data.total_pages).forEach((p) => {
+      html += p === "…" ? `<span class="px-2 py-1 text-gray-500">…</span>` : btn(p, p, { active: p === data.page });
+    });
+    html += btn("Next", data.page + 1, { disabled: !data.has_next });
+    nav.innerHTML = html;
+  }
+
+  // --------------------------------------------------------------- clusters
+  async function loadClusters() {
+    try {
+      const { data, meta } = await api("clusters");
+      showApiInfo("GET /api/clusters", meta);
+      $("clusterCards").innerHTML = data.clusters.map((c, i) => {
+        const diets = Object.entries(c.diet_breakdown).map(([d, n]) => `${esc(cap(d))}: ${n}`).join(", ");
+        return `<div class="bg-white p-4 shadow-lg rounded-lg border-t-4" style="border-color:${COLORS[(i + 4) % COLORS.length]}">
+          <h3 class="font-semibold">${esc(c.label)} <span class="text-gray-500 font-normal">(${c.size} recipes)</span></h3>
+          <p class="text-sm mt-1">Centroid: <b>${fmt(c.centroid.protein)}</b>g protein · <b>${fmt(c.centroid.carbs)}</b>g carbs · <b>${fmt(c.centroid.fat)}</b>g fat</p>
+          <p class="text-xs text-gray-600 mt-2">${diets}</p>
+          <p class="text-xs text-gray-500 mt-2">e.g. ${c.examples.slice(0, 3).map(esc).join("; ")}</p></div>`;
+      }).join("");
+    } catch (err) { toast(err.message); }
+  }
+
+  // ------------------------------------------------------ status + security
+  async function loadStatus() {
+    try {
+      const { data } = await api("status");
+      const d = data.dataset;
+      const stats = [["Times processed", d.processed_count ?? 0], ["Duplicate triggers skipped", d.skipped_count ?? 0],
+        ["Rows (raw → clean)", `${fmt(d.rows_raw, 0)} → ${fmt(d.rows_clean, 0)}`],
+        ["Memory cache hits / misses", `${data.memory_cache.hits} / ${data.memory_cache.misses}`]];
+      $("processingStats").innerHTML = stats.map(([k, v]) => `<div class="bg-gray-50 rounded p-3"><div class="text-lg font-semibold">${esc(v)}</div><div class="text-xs text-gray-500">${esc(k)}</div></div>`).join("");
+      $("runRows").innerHTML = data.runs.map((r) => `<tr class="border-t">
+        <td class="p-2 whitespace-nowrap">${esc(new Date(r.at).toLocaleString())}</td>
+        <td class="p-2"><span class="badge badge-${esc(r.action)}">${esc(r.action)}</span></td>
+        <td class="p-2 font-mono">${esc(r.version)}</td>
+        <td class="p-2">${r.rows_raw != null ? `${fmt(r.rows_raw, 0)} → ${fmt(r.rows_clean, 0)}` : esc(r.reason || "")}</td>
+        <td class="p-2">${r.clean_ms != null ? `${r.clean_ms} / ${r.calc_ms}` : "–"}</td>
+        <td class="p-2 text-xs">${esc(r.source)}</td></tr>`).join("") || `<tr><td colspan="6" class="p-2 text-gray-500">No runs yet.</td></tr>`;
+
+      const s = data.security;
+      const rows = [["Database encryption", s.database_encryption], ["Passwords", s.password_storage],
+        ["Personal data", s.pii_encryption], ["Sessions", s.session], ["Transport", s.transport],
+        ["Third-party login", s.oauth_providers.length ? s.oauth_providers.map(cap).join(", ") : "Not configured"]];
+      $("securityList").innerHTML = rows.map(([k, v]) => `<div><dt class="inline font-semibold text-gray-700">${esc(k)}:</dt> <dd class="inline text-green-700">${esc(v)}</dd></div>`).join("");
+    } catch (err) { /* status is informational */ }
+  }
+
+  // ------------------------------------------------------------------- boot
+  async function boot() {
+    if (!token()) return logout();
+    try {
+      const { data } = await api("auth/me");
+      $("userName").textContent = data.user.name;
+      $("userAvatar").textContent = (data.user.name || "?").trim().charAt(0).toUpperCase();
+      $("userProvider").textContent = data.provider === "password" ? "Email login" : cap(data.provider) + " login";
+    } catch (err) { return; /* api() already logged out on 401 */ }
+    $("authView").classList.add("hidden");
+    $("dashboardView").classList.remove("hidden");
+    $("userBox").classList.remove("hidden");
+    $("userBox").classList.add("flex");
+    await loadInsights(false);
+    loadRecipes(1, false);
+    loadStatus();
+  }
+
+  function wire() {
+    $("tabLogin").addEventListener("click", () => switchTab("login"));
+    $("tabRegister").addEventListener("click", () => switchTab("register"));
+    $("loginForm").addEventListener("submit", onLogin);
+    $("registerForm").addEventListener("submit", onRegister);
+    document.querySelectorAll(".oauth-btn").forEach((b) => b.addEventListener("click", () => startOAuth(b.dataset.provider)));
+    $("logoutBtn").addEventListener("click", () => { logout(); toast("You have been logged out."); });
+
+    $("filterForm").addEventListener("submit", (e) => { e.preventDefault(); loadRecipes(1, true); });
+    ["dietSelect", "cuisineSelect", "sortSelect", "pageSizeSelect"].forEach((id) => $(id).addEventListener("change", () => loadRecipes(1, true)));
+    let debounce;
+    $("searchInput").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(() => loadRecipes(1, true), 350); });
+    $("resetFilters").addEventListener("click", () => { $("filterForm").reset(); loadRecipes(1, true); });
+    $("pagination").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-page]");
+      if (b && !b.disabled) loadRecipes(Number(b.dataset.page), true);
+    });
+
+    $("btnInsights").addEventListener("click", async () => { await loadInsights(true); loadStatus(); });
+    $("btnRecipes").addEventListener("click", () => { loadRecipes(state.page, true); $("filterForm").scrollIntoView({ behavior: "smooth" }); });
+    $("btnClusters").addEventListener("click", loadClusters);
+    $("btnStatus").addEventListener("click", loadStatus);
+  }
+
+  wire();
+  consumeOAuthRedirect();
+  boot();
+})();
