@@ -1,69 +1,113 @@
-"""HTTP-triggered Azure Function. No storage credentials are sent to browsers."""
-import json
+"""Azure Functions entry point (Python v2 programming model).
+
+* ``process_dataset`` - Blob trigger on datasets/All_Diets.csv. Cleans the data
+  and calculates every chart result ONCE per file change, saving the cleaned CSV
+  to blob storage and the results to Cosmos DB.
+* HTTP functions - auth (email/password + OAuth) and read-only data APIs that are
+  served from the in-memory cache / Cosmos DB, never by re-cleaning the CSV.
+"""
 import logging
-import os
-import time
-from datetime import datetime, timezone
-from functools import lru_cache
 
 import azure.functions as func
-from azure.identity import DefaultAzureCredential
-from azure.storage.blob import BlobServiceClient
-from analysis import clean_dataset, summarize
+
+from core import api, config, pipeline
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 
-@lru_cache(maxsize=1)
-def storage():
-    connection = os.getenv("DATA_STORAGE_CONNECTION_STRING")
-    if connection:
-        return BlobServiceClient.from_connection_string(connection)
-    url = os.environ["DATA_STORAGE_ACCOUNT_URL"]
-    return BlobServiceClient(url, credential=DefaultAzureCredential())
+# ------------------------------------------------------------ blob trigger
+# Flex Consumption (recommended) needs the Event Grid source; the classic
+# Consumption/Premium plans can use the default polling source. Set
+# BLOB_TRIGGER_SOURCE=LogsAndContainerScan in App Settings to switch.
+_SOURCE = (func.BlobSource.LOGS_AND_CONTAINER_SCAN
+           if config.env("BLOB_TRIGGER_SOURCE", "EventGrid") == "LogsAndContainerScan"
+           else func.BlobSource.EVENT_GRID)
+
+
+@app.blob_trigger(arg_name="blob",
+                  path=f"{config.DATASET_CONTAINER}/{config.DATASET_BLOB}",
+                  connection=config.DATA_CONNECTION_SETTING,
+                  source=_SOURCE)
+def process_dataset(blob: func.InputStream):
+    logging.info("Blob trigger fired for %s (%s bytes)", blob.name, blob.length)
+    result = pipeline.process_dataset(blob.read(), source=f"blob-trigger:{blob.name}")
+    logging.info("Pipeline result: %s", result)
+
+
+# ---------------------------------------------------------- HTTP functions
+def _to_func_response(resp: api.Response) -> func.HttpResponse:
+    headers = dict(resp.headers)
+    mimetype = headers.pop("Content-Type", "application/json")
+    return func.HttpResponse(body=resp.encoded(), status_code=resp.status,
+                             headers=headers, mimetype=mimetype)
+
+
+def _handle(req: func.HttpRequest, path: str) -> func.HttpResponse:
+    request = api.Request(
+        method=req.method,
+        path=path,
+        query={k: v for k, v in req.params.items()},
+        headers={k.lower(): v for k, v in req.headers.items()},
+        body=req.get_body() or b"",
+    )
+    return _to_func_response(api.dispatch(request))
+
+
+@app.route(route="auth/register", methods=["POST"])
+def auth_register(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "auth/register")
+
+
+@app.route(route="auth/login", methods=["POST"])
+def auth_login(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "auth/login")
+
+
+@app.route(route="auth/me", methods=["GET"])
+def auth_me(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "auth/me")
+
+
+@app.route(route="auth/providers", methods=["GET"])
+def auth_providers(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "auth/providers")
+
+
+@app.route(route="auth/{provider:alpha}/login", methods=["GET"])
+def oauth_login(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, f"auth/{req.route_params.get('provider')}/login")
+
+
+@app.route(route="auth/{provider:alpha}/callback", methods=["GET"])
+def oauth_callback(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, f"auth/{req.route_params.get('provider')}/callback")
 
 
 @app.route(route="insights", methods=["GET"])
-def insights(req: func.HttpRequest) -> func.HttpResponse:
-    started = time.perf_counter()
-    request_id = __import__("uuid").uuid4().hex
-    try:
-        diet = req.params.get("diet", "all").strip().lower()
-        search = req.params.get("search", "").strip()
-        if len(search) > 100:
-            raise ValueError("Search must be 100 characters or fewer")
-        page = int(req.params.get("page", "1"))
-        page_size = int(req.params.get("page_size", "10"))
-        if page < 1 or not 1 <= page_size <= 50:
-            raise ValueError("Page must be positive and page_size between 1 and 50")
-    except ValueError as exc:
-        return response({"error": str(exc), "request_id": request_id}, 400)
-    try:
-        container = os.getenv("DATA_CONTAINER", "datasets")
-        blob_name = os.getenv("DATA_BLOB", "All_Diets.csv")
-        downloader = storage().get_blob_client(container, blob_name).download_blob(max_concurrency=1)
-        raw = downloader.readall()
-        rows, imputed = clean_dataset(raw)
-        result = summarize(rows, imputed, diet, search, page, page_size)
-        result["metadata"] = {"execution_ms": round((time.perf_counter() - started) * 1000, 2),
-                              "generated_at": datetime.now(timezone.utc).isoformat(),
-                              "source": "Azure Blob Storage", "blob": blob_name,
-                              "download_bytes": len(raw), "request_id": request_id}
-        logging.info("Insights request %s processed %s recipes", request_id, len(rows))
-        return response(result)
-    except ValueError as exc:
-        return response({"error": str(exc), "request_id": request_id}, 400)
-    except Exception:
-        logging.exception("Insights request failed: %s", request_id)
-        return response({"error": "Unable to read the dataset. Check function storage configuration and access.",
-                         "request_id": request_id}, 503)
+def get_insights(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "insights")
+
+
+@app.route(route="recipes", methods=["GET"])
+def get_recipes(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "recipes")
+
+
+@app.route(route="clusters", methods=["GET"])
+def get_clusters(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "clusters")
+
+
+@app.route(route="diets", methods=["GET"])
+def get_diets(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "diets")
+
+
+@app.route(route="status", methods=["GET"])
+def get_status(req: func.HttpRequest) -> func.HttpResponse:
+    return _handle(req, "status")
 
 
 @app.route(route="health", methods=["GET"])
 def health(req: func.HttpRequest) -> func.HttpResponse:
-    return response({"status": "ok", "service": "diet-insights"})
-
-
-def response(body, status=200):
-    return func.HttpResponse(json.dumps(body, allow_nan=False), status_code=status,
-                             mimetype="application/json", headers={"Cache-Control": "no-store"})
+    return _handle(req, "health")
